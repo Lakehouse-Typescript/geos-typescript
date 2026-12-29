@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import * as g from 'geos-typescript'
+
+const shell = g.box(-10, -10, 10, 10)
+const hole = g.box(-4, -4, 4, 4)
+const ring = g.polygon([...shell.coordinates, ...hole.coordinates])
+const origin = g.point(0, 0)
+const indices = (hits) => hits.map((h) => h.index)
+
+test('envelope candidates are refined by predicate and exact distance', () => {
+  const items = [
+    ring,
+    g.point(1, 1),
+    g.point([]),
+    g.lineString([
+      [-8, 2],
+      [8, 2],
+    ]),
+  ]
+  const tree = new g.STRtree(items, { nodeCapacity: 2 })
+  assert.equal(tree.size, 3)
+  assert.deepEqual(indices(tree.search([0, 0, 0, 0])), [0])
+  assert.deepEqual(tree.query(origin), [])
+  assert.deepEqual(indices(tree.query(origin, 'disjoint')), [0, 1, 3])
+  assert.deepEqual(indices(tree.query(hole, 'contains')), [1])
+  assert.deepEqual(indices(tree.query(hole, 'touches')), [0])
+  assert.deepEqual(indices(tree.query(g.point(4, 4), 'coveredBy')), [0])
+  assert.deepEqual(indices(tree.withinDistance(origin, 2)), [1, 3])
+  assert.deepEqual(indices(tree.nearestK(origin, 10)), [1, 3, 0])
+  assert.equal(tree.nearest(origin).distance, Math.SQRT2)
+  assert.equal(tree.nearest(origin, 1), null)
+  assert.equal(tree.nearest(origin, Math.SQRT2).index, 1)
+  assert.equal(tree.nearest(g.point(10, 10), 0).index, 0)
+})
+
+test('snapshot geometry stays stable while results keep payload identity and original indices', () => {
+  const rows = [
+    { id: 'empty', shape: g.polygon([]) },
+    { id: 'ring', shape: structuredClone(ring) },
+    { id: 'point', shape: g.point(0, 0) },
+  ]
+  const tree = new g.STRtree(rows, { getGeometry: (row) => row.shape })
+  const saved = rows[1]
+  saved.shape.coordinates[0][0][0] = -500
+  rows[2].shape.coordinates[0] = 100
+  rows.reverse()
+  assert.equal(tree.nearest(origin).index, 2)
+  assert.equal(tree.nearest(origin).item.id, 'point')
+  assert.equal(tree.query(g.point(8, 0))[0].item, saved)
+  assert.deepEqual(tree.search([-500, -50, -300, 0]), [])
+  assert.equal(tree.nearest(g.point(-100, 0)).distance, 90)
+})
+
+test('stable duplicate and equal-distance results across multiple tree levels', () => {
+  const neighbors = [g.point(1, 0), g.point(-1, 0), g.point(0, 1), g.point(0, -1)]
+  const items = Array.from({ length: 120 }, (_, i) => neighbors[i % 4])
+  for (const nodeCapacity of [2, 3, 7, 10, 20, 120]) {
+    const tree = new g.STRtree(items, { nodeCapacity })
+    assert.deepEqual(indices(tree.nearestK(origin, 5)), [0, 1, 2, 3, 4])
+    assert.deepEqual(
+      indices(tree.withinDistance(origin, 1)),
+      items.map((_, i) => i),
+    )
+    assert.deepEqual(
+      indices(tree.search([1, 0, 1, 0])),
+      items.flatMap((_, i) => (i % 4 ? [] : [i])),
+    )
+  }
+})
+
+test('empty inputs, mismatched reference systems and invalid queries are explicit', () => {
+  const tree = new g.STRtree([g.point([]), g.lineString([])])
+  assert.equal(tree.size, 0)
+  assert.deepEqual(tree.search([0, 0, 1, 1]), [])
+  assert.equal(tree.nearest(origin), null)
+  const projected = { ...origin, srid: 3857 },
+    degrees = { ...origin, srid: 4326 }
+  const one = new g.STRtree([projected])
+  assert.deepEqual(one.query(g.point([])), [])
+  assert.deepEqual(indices(one.query(g.point([]), 'disjoint')), [0])
+  assert.equal(one.nearest(g.point([])), null)
+  assert.throws(() => one.query(degrees), { code: 'SRID_MISMATCH' })
+  assert.throws(() => one.nearest(degrees), { code: 'SRID_MISMATCH' })
+  assert.throws(() => new g.STRtree([degrees, projected]), { code: 'SRID_MISMATCH' })
+  assert.throws(() => new g.STRtree([origin], { nodeCapacity: 1 }), { code: 'INVALID_OPTION' })
+  assert.throws(() => tree.search([1, 2, 0, 0]), { code: 'INVALID_OPTION' })
+  assert.throws(() => tree.query(origin, 'unknown'), { code: 'INVALID_OPTION' })
+  assert.throws(() => tree.nearestK(origin, 0), { code: 'INVALID_OPTION' })
+  assert.throws(() => tree.nearest(origin, NaN), { code: 'INVALID_OPTION' })
+  assert.throws(() => tree.withinDistance(origin, -1), { code: 'INVALID_OPTION' })
+})
+
+test('seeded mixed geometry queries agree with exhaustive scans', () => {
+  let seed = 1781
+  const int = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % 33) - 16
+  const item = (i) => {
+    const x = int(),
+      y = int()
+    switch (i % 4) {
+      case 0:
+        return g.point(x, y)
+      case 1:
+        return g.box(x, y, x + 4, y + 7)
+      case 2:
+        return g.lineString([
+          [x, y],
+          [x + 4, y - 3],
+          [x + 6, y + 2],
+        ])
+      default:
+        return g.multiPoint([
+          [x, y],
+          [x - 8, y + 5],
+        ])
+    }
+  }
+  const values = [ring, origin, ...Array.from({ length: 78 }, (_, i) => item(i))]
+  const tree = new g.STRtree(values, { nodeCapacity: 4 })
+  for (const query of [ring, origin, ...Array.from({ length: 18 }, (_, i) => item(i))]) {
+    const exhaustive = values
+      .map((v, index) => ({ index, distance: g.distance(query, v) }))
+      .sort((a, b) => a.distance - b.distance || a.index - b.index)
+    const expected = exhaustive.slice(0, 9)
+    const actual = tree.nearestK(query, 9)
+    assert.deepEqual(indices(actual), indices(expected))
+    for (const [i, hit] of actual.entries()) assert.ok(Math.abs(hit.distance - expected[i].distance) < 1e-12)
+    assert.deepEqual(
+      indices(tree.withinDistance(query, 3)),
+      indices(exhaustive.filter((row) => row.distance <= 3)),
+    )
+    for (const name of [
+      'intersects',
+      'contains',
+      'within',
+      'covers',
+      'touches',
+      'overlaps',
+      'crosses',
+      'equals',
+      'coveredBy',
+      'disjoint',
+    ]) {
+      const matches = values.flatMap((v, index) => (g[name](query, v) ? [index] : []))
+      assert.deepEqual(indices(tree.query(query, name)), matches, g.toWKT(query) + ' ' + name)
+    }
+  }
+})

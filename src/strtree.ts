@@ -1,0 +1,257 @@
+import { pointDistance } from './distance.js'
+import { checkOptions, checkBox, inspect, mergeSrid, nonNegative, option } from './model.js'
+import type { BBox, GeometryInput } from './model.js'
+import { checkPredicate, Target } from './predicates.js'
+import type { Predicate } from './predicates.js'
+import { ctx, geos, run } from './runtime.js'
+import type { Scope } from './runtime.js'
+import { encode } from './wkb.js'
+
+export interface Hit<T> {
+  readonly index: number
+  readonly item: T
+}
+export interface Neighbor<T> extends Hit<T> {
+  readonly distance: number
+}
+export interface STRtreeOptions<T> {
+  nodeCapacity?: number
+  getGeometry?: (item: T, index: number) => GeometryInput
+}
+
+interface Entry {
+  bounds: BBox
+  index: number
+  /** Points fit in their envelope. Other entries own a binary geometry snapshot. */
+  bytes: Uint8Array | null
+}
+interface Branch {
+  bounds: BBox
+  children: Node[]
+}
+type Node = Branch | Entry
+
+function branch(children: Node[]): Branch {
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity
+  for (const { bounds: b } of children) {
+    x0 = Math.min(x0, b[0])
+    y0 = Math.min(y0, b[1])
+    x1 = Math.max(x1, b[2])
+    y1 = Math.max(y1, b[3])
+  }
+  return { children, bounds: [x0, y0, x1, y1] }
+}
+
+function center(axis: 0 | 1) {
+  const midpoint = ({ bounds: b }: Node) => b[axis] / 2 + b[axis + 2]! / 2
+  return (a: Node, b: Node) => midpoint(a) - midpoint(b)
+}
+
+// Sort each level into vertical tiles, then pack horizontal runs within each tile.
+function pack(nodes: Node[], capacity: number): Branch | null {
+  if (!nodes.length) return null
+  while (nodes.length > capacity) {
+    const parents: Node[] = []
+    const leaves = Math.ceil(nodes.length / capacity)
+    const width = Math.ceil(Math.sqrt(leaves)) * capacity
+    nodes.sort(center(0))
+    for (let i = 0; i < nodes.length; i += width) {
+      const tile = nodes.slice(i, i + width).sort(center(1))
+      for (let j = 0; j < tile.length; j += capacity) parents.push(branch(tile.slice(j, j + capacity)))
+    }
+    nodes = parents
+  }
+  return branch(nodes)
+}
+
+function overlaps(a: BBox, b: BBox): boolean {
+  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+function lowerBound(a: BBox, b: BBox): number {
+  const dx = Math.max(0, a[0] - b[2], b[0] - a[2])
+  const dy = Math.max(0, a[1] - b[3], b[1] - a[3])
+  // Round down a few ulps so an inclusive limit survives hypot/sqrt differences.
+  return Math.hypot(dx, dy) * (1 - 4 * Number.EPSILON)
+}
+
+function read(scope: Scope, entry: Entry) {
+  return entry.bytes
+    ? scope.binary(entry.bytes)
+    : scope.geometry(geos.GEOSGeom_createPointFromXY_r(ctx, entry.bounds[0], entry.bounds[1]))
+}
+
+type Candidate =
+  { node: Node; distance: number; exact: false } | { node: Entry; distance: number; exact: true }
+
+function before(a: Candidate, b: Candidate): boolean {
+  if (a.distance !== b.distance) return a.distance < b.distance
+  // Expand every tied lower bound before emitting exact neighbors in input order.
+  return b.exact && (!a.exact || a.node.index < b.node.index)
+}
+
+class Queue {
+  readonly heap: Candidate[] = []
+
+  push(value: Candidate) {
+    let i = this.heap.length
+    while (i > 0) {
+      const parent = (i - 1) >>> 1
+      if (!before(value, this.heap[parent]!)) break
+      this.heap[i] = this.heap[parent]!
+      i = parent
+    }
+    this.heap[i] = value
+  }
+
+  pop(): Candidate {
+    const first = this.heap[0]!,
+      last = this.heap.pop()!
+    if (!this.heap.length) return first
+    let i = 0
+    while (2 * i + 1 < this.heap.length) {
+      let child = 2 * i + 1
+      if (child + 1 < this.heap.length && before(this.heap[child + 1]!, this.heap[child]!)) child++
+      if (!before(this.heap[child]!, last)) break
+      this.heap[i] = this.heap[child]!
+      i = child
+    }
+    this.heap[i] = last
+    return first
+  }
+}
+
+/** An immutable packed index. Items keep their identity and geometries are snapshotted at construction. */
+export class STRtree<T = GeometryInput> {
+  readonly #items: readonly T[]
+  readonly #root: Branch | null
+  readonly #srid: number | undefined
+  readonly size: number
+
+  constructor(
+    items: readonly T[],
+    ...args: [T] extends [GeometryInput]
+      ? [options?: STRtreeOptions<T>]
+      : [options: STRtreeOptions<T> & Required<Pick<STRtreeOptions<T>, 'getGeometry'>>]
+  ) {
+    option(Array.isArray(items), 'Expected an array of items')
+    if (args[0] !== undefined) checkOptions(args[0])
+    const { nodeCapacity = 10, getGeometry } = args[0] ?? {}
+    option(
+      Number.isSafeInteger(nodeCapacity) && nodeCapacity >= 2,
+      'Node capacity must be an integer of at least 2',
+    )
+    option(getGeometry === undefined || typeof getGeometry === 'function', 'Expected a geometry accessor')
+    this.#items = Array.from(items)
+    const entries: Entry[] = []
+    let srid: number | undefined
+    this.#items.forEach((item, index) => {
+      const value = inspect(getGeometry ? getGeometry(item, index) : item)
+      if (!value.bounds) return
+      srid = mergeSrid(srid, value.srid)
+      entries.push({
+        bounds: value.bounds,
+        index,
+        bytes: value.geometry.type === 'Point' ? null : encode(value),
+      })
+    })
+    this.size = entries.length
+    this.#srid = srid
+    this.#root = pack(entries, nodeCapacity)
+  }
+
+  #hit(index: number): Hit<T> {
+    return { index, item: this.#items[index]! }
+  }
+
+  #visit(bounds: BBox | null, includeDisjoint: boolean, match?: (entry: Entry) => boolean): Hit<T>[] {
+    const hits: Hit<T>[] = []
+    const stack: Node[] = this.#root ? [this.#root] : []
+    while (stack.length) {
+      const node = stack.pop()!
+      const intersects = bounds && overlaps(node.bounds, bounds)
+      if (!intersects && !includeDisjoint) continue
+      if ('children' in node) {
+        for (const child of node.children) stack.push(child)
+      } else if (!intersects || !match || match(node)) hits.push(this.#hit(node.index))
+    }
+    return hits.sort((a, b) => a.index - b.index)
+  }
+
+  /** Inclusive envelope candidates, ordered by source index. */
+  search(bounds: BBox): Hit<T>[] {
+    checkBox(bounds)
+    return this.#visit(bounds, false)
+  }
+
+  /** Evaluate predicate(query, indexedGeometry), in that order. */
+  query(input: GeometryInput, predicate: Predicate = 'intersects'): Hit<T>[] {
+    checkPredicate(predicate)
+    const value = inspect(input)
+    mergeSrid(this.#srid, value.srid)
+    if (!value.bounds || !this.#root) return this.#visit(null, predicate === 'disjoint')
+    return run('query', (scope) => {
+      const target = new Target(scope, value)
+      return this.#visit(value.bounds, predicate === 'disjoint', (entry) => {
+        if (!entry.bytes && (predicate === 'contains' || predicate === 'intersects')) {
+          const test =
+            predicate === 'contains' ? geos.GEOSPreparedContainsXY_r : geos.GEOSPreparedIntersectsXY_r
+          return scope.predicate(test(ctx, target.prepared, entry.bounds[0], entry.bounds[1]))
+        }
+        return run('query', (candidate) => target.matches(candidate, read(candidate, entry), predicate))
+      })
+    })
+  }
+
+  nearest(input: GeometryInput, maxDistance?: number): Neighbor<T> | null {
+    return this.nearestK(input, 1, maxDistance)[0] ?? null
+  }
+
+  nearestK(input: GeometryInput, k: number, maxDistance?: number): Neighbor<T>[] {
+    option(Number.isSafeInteger(k) && k >= 1, 'k must be a positive integer')
+    const limit = maxDistance === undefined ? Infinity : nonNegative(maxDistance, 'maxDistance')
+    const value = inspect(input)
+    mergeSrid(this.#srid, value.srid)
+    const root = this.#root,
+      bounds = value.bounds
+    if (!root || !bounds) return []
+    return run('nearest', (scope) => {
+      const queue = new Queue()
+      const results: Neighbor<T>[] = []
+      let target: Target | undefined
+      function enqueue(node: Node) {
+        const distance = lowerBound(bounds!, node.bounds)
+        if (distance <= limit) queue.push({ node, distance, exact: false })
+      }
+      enqueue(root)
+      while (queue.heap.length && results.length < k) {
+        const next = queue.pop()
+        if (next.exact) {
+          results.push({ ...this.#hit(next.node.index), distance: next.distance })
+          continue
+        }
+        const node = next.node
+        if ('children' in node) {
+          for (const child of node.children) enqueue(child)
+          continue
+        }
+        const distance =
+          !node.bytes && value.geometry.type === 'Point'
+            ? pointDistance(bounds, node.bounds)
+            : run('nearest', (candidate) =>
+                (target ??= new Target(scope, value)).distance(candidate, read(candidate, node)),
+              )
+        if (distance <= limit) queue.push({ node, distance, exact: true })
+      }
+      return results
+    })
+  }
+
+  /** Inclusive radius, ordered by distance then source index. */
+  withinDistance(input: GeometryInput, limit: number): Neighbor<T>[] {
+    return this.nearestK(input, Math.max(1, this.size), nonNegative(limit, 'limit'))
+  }
+}

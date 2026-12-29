@@ -1,0 +1,66 @@
+{
+  "name": "geos-typescript",
+  "version": "0.1.0",
+  "description": "Planar geometry for TypeScript with GEOS overlays, validation, buffers, distance, and a packed STRtree.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "geos",
+    "geojson",
+    "geometry",
+    "spatial-index",
+    "wkt",
+    "wkb",
+    "typescript"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./io": {
+      "types": "./dist/io.d.ts",
+      "default": "./dist/io.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:reference": "npm run build && node scripts/reference.mjs",
+    "test:upstream": "npm run build && node scripts/upstream.mjs",
+    "test:package": "node scripts/package.mjs",
+    "test:browser": "npm run build && node scripts/browser.mjs",
+    "bench": "npm run build && node scripts/benchmark.mjs",
+    "demo": "npm run build && node examples/parcels.mjs",
+    "format": "prettier --write src test scripts/*.mjs examples package.json tsconfig.json README.md",
+    "format:check": "prettier --check src test scripts/*.mjs examples package.json tsconfig.json README.md",
+    "prepack": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && npm run build"
+  },
+  "dependencies": {
+    "geos-wasm": ">=4.2"
+  },
+  "devDependencies": {
+    "playwright-core": ">=1.50",
+    "prettier": ">=3",
+    "typescript": ">=5.9"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "semi": false,
+    "printWidth": 110
+  }
+}

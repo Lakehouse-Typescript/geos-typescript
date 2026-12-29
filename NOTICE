@@ -1,0 +1,6 @@
+geos-typescript
+
+The TypeScript source in this package is provided under Apache-2.0.
+The separately installed geos-wasm dependency is licensed under LGPL-3.0-or-later
+and includes GEOS. Source and license information for those projects are at
+https://github.com/chrispahm/geos-wasm and https://libgeos.org/.
