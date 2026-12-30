@@ -1,6 +1,6 @@
 /// <reference lib="esnext.disposable" preserve="true" />
 import { GeometryError, inspect, mergeSrid, nonNegative, option } from './model.js'
-import { pointDistance, pointPair } from './distance.js'
+import { lowerBound, pointDistance, pointPair } from './distance.js'
 import type { BBox, Checked, GeometryInput, XY } from './model.js'
 import { ctx, geos, run, Scope } from './runtime.js'
 
@@ -68,14 +68,16 @@ export function relatePattern(a: GeometryInput, b: GeometryInput, pattern: strin
 export class Target {
   readonly geometry: number
   readonly prepared: number
-  readonly empty: boolean
+  readonly bounds: BBox | null
   readonly point: BBox | null
+  readonly #punctual: boolean
 
   constructor(scope: Scope, left: Checked) {
     this.geometry = scope.checked(left)
     this.prepared = scope.own(geos.GEOSPrepare_r(ctx, this.geometry), geos.GEOSPreparedGeom_destroy_r)
-    this.empty = !left.bounds
+    this.bounds = left.bounds
     this.point = left.geometry.type === 'Point' ? left.bounds : null
+    this.#punctual = left.geometry.type === 'Point' || left.geometry.type === 'MultiPoint'
   }
 
   matches(scope: Scope, other: number, name: Predicate): boolean {
@@ -83,7 +85,22 @@ export class Target {
     return scope.predicate(prepared ? prepared(ctx, this.prepared, other) : simple(ctx, this.geometry, other))
   }
 
+  /** For a single nonempty point, coverage includes the boundary just like intersection. */
+  matchPoint(scope: Scope, point: BBox, name: Predicate): boolean | undefined {
+    if (name === 'contains') {
+      return scope.predicate(geos.GEOSPreparedContainsXY_r(ctx, this.prepared, point[0], point[1]))
+    }
+    if (name === 'covers' || name === 'intersects' || name === 'disjoint') {
+      const hit = scope.predicate(geos.GEOSPreparedIntersectsXY_r(ctx, this.prepared, point[0], point[1]))
+      return name === 'disjoint' ? !hit : hit
+    }
+    return undefined
+  }
+
   distance(scope: Scope, other: number): number {
+    // GEOS prepared points use a different segment calculation. Keep exact
+    // cutoff comparisons consistent with distance(point, lineOrPolygon).
+    if (this.#punctual) return scope.measure((out) => geos.GEOSDistance_r(ctx, this.geometry, other, out))
     return scope.measure((out) => geos.GEOSPreparedDistance_r(ctx, this.prepared, other, out))
   }
 }
@@ -113,24 +130,31 @@ export class PreparedGeometry {
   #use<T>(
     other: GeometryInput,
     body: (scope: Scope, right: number, empty: boolean) => T,
-    points?: (a: BBox, b: BBox) => T,
+    point?: (target: Target, xy: BBox) => T | undefined,
   ): T {
     this.#assertOpen()
     const value = inspect(other)
     mergeSrid(this.#scope.srid, value.srid)
-    if (points && this.#target.point && value.geometry.type === 'Point' && value.bounds)
-      return points(this.#target.point, value.bounds)
+    if (point && value.geometry.type === 'Point' && value.bounds) {
+      this.#assertOpen()
+      const result = point(this.#target, value.bounds)
+      if (result !== undefined) return result
+    }
     return run('prepared query', (scope) => {
       const pointer = scope.checked(value)
       // Accessors on the input can run application code while we read its coordinates.
       this.#assertOpen()
-      return body(scope, pointer, this.#target.empty || !value.bounds)
+      return body(scope, pointer, !this.#target.bounds || !value.bounds)
     })
   }
 
   matches(other: GeometryInput, predicate: Predicate): boolean {
     checkPredicate(predicate)
-    return this.#use(other, (scope, right) => this.#target.matches(scope, right, predicate))
+    return this.#use(
+      other,
+      (scope, right) => this.#target.matches(scope, right, predicate),
+      (target, xy) => target.matchPoint(this.#scope, xy, predicate),
+    )
   }
   intersects(other: GeometryInput): boolean {
     return this.matches(other, 'intersects')
@@ -150,17 +174,19 @@ export class PreparedGeometry {
     return this.#use(
       other,
       (scope, right, empty) => (empty ? Infinity : this.#target.distance(scope, right)),
-      pointDistance,
+      (target, xy) => (target.point ? pointDistance(target.point, xy) : undefined),
     )
   }
   distanceWithin(other: GeometryInput, limit: number): boolean {
     nonNegative(limit, 'limit')
     return this.#use(
       other,
-      (scope, right, empty) =>
-        !empty &&
-        scope.predicate(geos.GEOSPreparedDistanceWithin_r(ctx, this.#target.prepared, right, limit)),
-      (a, b) => pointDistance(a, b) <= limit,
+      (scope, right, empty) => !empty && this.#target.distance(scope, right) <= limit,
+      (target, xy) => {
+        if (target.point) return pointDistance(target.point, xy) <= limit
+        if (!target.bounds || lowerBound(target.bounds, xy) > limit) return false
+        return undefined
+      },
     )
   }
   nearestPoints(other: GeometryInput): [XY, XY] | null {
@@ -168,7 +194,7 @@ export class PreparedGeometry {
       other,
       (scope, right, empty) =>
         empty ? null : scope.nearest(geos.GEOSPreparedNearestPoints_r(ctx, this.#target.prepared, right)),
-      pointPair,
+      (target, xy) => (target.point ? pointPair(target.point, xy) : undefined),
     )
   }
 

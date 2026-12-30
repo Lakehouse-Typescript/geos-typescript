@@ -1,4 +1,4 @@
-import { pointDistance } from './distance.js'
+import { lowerBound, pointDistance } from './distance.js'
 import { checkOptions, checkBox, inspect, mergeSrid, nonNegative, option } from './model.js'
 import type { BBox, GeometryInput } from './model.js'
 import { checkPredicate, Target } from './predicates.js'
@@ -69,13 +69,6 @@ function pack(nodes: Node[], capacity: number): Branch | null {
 
 function overlaps(a: BBox, b: BBox): boolean {
   return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
-}
-
-function lowerBound(a: BBox, b: BBox): number {
-  const dx = Math.max(0, a[0] - b[2], b[0] - a[2])
-  const dy = Math.max(0, a[1] - b[3], b[1] - a[3])
-  // Round down a few ulps so an inclusive limit survives hypot/sqrt differences.
-  return Math.hypot(dx, dy) * (1 - 4 * Number.EPSILON)
 }
 
 function read(scope: Scope, entry: Entry) {
@@ -196,10 +189,9 @@ export class STRtree<T = GeometryInput> {
     return run('query', (scope) => {
       const target = new Target(scope, value)
       return this.#visit(value.bounds, predicate === 'disjoint', (entry) => {
-        if (!entry.bytes && (predicate === 'contains' || predicate === 'intersects')) {
-          const test =
-            predicate === 'contains' ? geos.GEOSPreparedContainsXY_r : geos.GEOSPreparedIntersectsXY_r
-          return scope.predicate(test(ctx, target.prepared, entry.bounds[0], entry.bounds[1]))
+        if (!entry.bytes) {
+          const hit = target.matchPoint(scope, entry.bounds, predicate)
+          if (hit !== undefined) return hit
         }
         return run('query', (candidate) => target.matches(candidate, read(candidate, entry), predicate))
       })

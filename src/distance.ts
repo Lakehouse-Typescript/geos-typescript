@@ -33,6 +33,16 @@ export function pointDistance(a: BBox, b: BBox): number {
   return squared >= 2 ** -1022 && Number.isFinite(squared) ? Math.sqrt(squared) : Math.hypot(dx, dy)
 }
 
+export function lowerBound(a: BBox, b: BBox): number {
+  const dx = Math.max(0, a[0] - b[2], b[0] - a[2])
+  const dy = Math.max(0, a[1] - b[3], b[1] - a[3])
+  // GEOS can underflow when squaring tiny gaps. Let exact checks resolve those
+  // candidates and round ordinary lower bounds down to preserve inclusive radii.
+  const squared = dx * dx + dy * dy
+  if (squared < 2 ** -1022) return 0
+  return (Number.isFinite(squared) ? Math.sqrt(squared) : Math.hypot(dx, dy)) * (1 - 4 * Number.EPSILON)
+}
+
 export function pointPair(a: BBox, b: BBox): [XY, XY] {
   return [
     [a[0], a[1]],
@@ -40,12 +50,12 @@ export function pointPair(a: BBox, b: BBox): [XY, XY] {
   ]
 }
 
-/** Minimum planar distance. An empty operand has no finite nearest point. */
-export function distance(a: GeometryInput, b: GeometryInput): number {
+function measureDistance(a: GeometryInput, b: GeometryInput, limit?: number): number {
   const { left, right, empty } = pair(a, b)
   if (empty) return Infinity
   if (left.geometry.type === 'Point' && right.geometry.type === 'Point')
     return pointDistance(left.bounds!, right.bounds!)
+  if (limit !== undefined && lowerBound(left.bounds!, right.bounds!) > limit) return Infinity
   return run('distance', (scope) => {
     const l = scope.checked(left),
       r = scope.checked(right)
@@ -53,15 +63,16 @@ export function distance(a: GeometryInput, b: GeometryInput): number {
   })
 }
 
+/** Minimum planar distance. An empty operand has no finite nearest point. */
+export function distance(a: GeometryInput, b: GeometryInput): number {
+  return measureDistance(a, b)
+}
+
 export function distanceWithin(a: GeometryInput, b: GeometryInput, limit: number): boolean {
   nonNegative(limit, 'limit')
-  const { left, right, empty } = pair(a, b)
-  if (empty) return false
-  if (left.geometry.type === 'Point' && right.geometry.type === 'Point')
-    return pointDistance(left.bounds!, right.bounds!) <= limit
-  return run('distanceWithin', (scope) =>
-    scope.predicate(geos.GEOSDistanceWithin_r(ctx, scope.checked(left), scope.checked(right), limit)),
-  )
+  // The native threshold test can reject a radius returned by GEOSDistance
+  // when its envelope check rounds up. Compare the measured distance itself.
+  return measureDistance(a, b, limit) <= limit
 }
 
 /** The first coordinate lies on a and the second on b. */

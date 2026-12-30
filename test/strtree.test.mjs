@@ -146,3 +146,85 @@ test('seeded mixed geometry queries agree with exhaustive scans', () => {
     }
   }
 })
+
+test('indexed and prepared XY probes match full predicates on interiors, boundaries and holes', () => {
+  const locations = [origin, g.point(4, 0), g.point(-10, 0), g.point([5, 1, 72]), g.point(20, 6)]
+  const tree = new g.STRtree(locations, { nodeCapacity: 2 })
+  for (const shape of [
+    origin,
+    ring,
+    g.lineString([
+      [-10, 0],
+      [4, 0],
+    ]),
+    g.point([]),
+    g.polygon([]),
+  ]) {
+    const prepared = g.prepare(shape)
+    try {
+      for (const name of ['contains', 'covers', 'intersects', 'disjoint', 'touches']) {
+        const expected = locations.map((p) => g[name](shape, p))
+        assert.deepEqual(
+          locations.map((p) => prepared.matches(p, name)),
+          expected,
+        )
+        assert.deepEqual(
+          indices(tree.query(shape, name)),
+          expected.flatMap((included, i) => (included ? [i] : [])),
+        )
+      }
+    } finally {
+      prepared.dispose()
+    }
+  }
+})
+
+test('an underflowed geometry distance remains eligible for an inclusive index query', () => {
+  const shape = g.box(1e-180, 1e-180, 1, 1)
+  const measured = g.distance(origin, shape)
+  const tree = new g.STRtree([shape, g.point(1e-180, 1e-180)])
+  assert.equal(tree.nearest(origin, measured).distance, measured)
+  assert.deepEqual(indices(tree.withinDistance(origin, measured)), [0])
+})
+
+test('one inclusive cutoff agrees across direct, prepared and indexed distances', () => {
+  const shapes = [
+    g.box(0.1, -0.3, 1.1, 0.3),
+    g.lineString([
+      [0.1, -0.3],
+      [1.1, 0.3],
+    ]),
+  ]
+  const queries = [
+    origin,
+    g.multiPoint([
+      [0, 0],
+      [-1, -1],
+    ]),
+  ]
+  for (const query of queries) {
+    for (const shape of shapes) {
+      for (const [left, right] of [
+        [query, shape],
+        [shape, query],
+      ]) {
+        const radius = g.distance(left, right)
+        const below = radius * (1 - Number.EPSILON)
+        const prepared = g.prepare(left)
+        const tree = new g.STRtree([right])
+        try {
+          assert.equal(prepared.distance(right), radius)
+          assert.equal(tree.nearest(left, radius).distance, radius)
+          for (const limit of [below, radius]) {
+            const included = limit === radius
+            assert.equal(g.distanceWithin(left, right, limit), included)
+            assert.equal(prepared.distanceWithin(right, limit), included)
+            assert.equal(tree.withinDistance(left, limit).length, Number(included))
+          }
+        } finally {
+          prepared.dispose()
+        }
+      }
+    }
+  }
+})
