@@ -1,6 +1,6 @@
 import { lowerBound, pointDistance } from './distance.js'
 import { checkOptions, checkBox, inspect, mergeSrid, nonNegative, option } from './model.js'
-import type { BBox, GeometryInput } from './model.js'
+import type { BBox, Geometry, GeometryInput } from './model.js'
 import { checkPredicate, Target } from './predicates.js'
 import type { Predicate } from './predicates.js'
 import { ctx, geos, run } from './runtime.js'
@@ -14,9 +14,15 @@ export interface Hit<T> {
 export interface Neighbor<T> extends Hit<T> {
   readonly distance: number
 }
+/** Missing geometries keep their place in the source but have no spatial extent. */
+export type IndexInput =
+  GeometryInput | { readonly type: 'Feature'; readonly geometry: Geometry | null } | null
+
 export interface STRtreeOptions<T> {
   nodeCapacity?: number
-  getGeometry?: (item: T, index: number) => GeometryInput
+  getGeometry?: (item: T, index: number) => IndexInput
+  /** Decoded geometry field on a GeoArrow or GeoParquet row. */
+  geometryColumn?: keyof T & string
 }
 
 interface Entry {
@@ -126,23 +132,46 @@ export class STRtree<T = GeometryInput> {
 
   constructor(
     items: readonly T[],
-    ...args: [T] extends [GeometryInput]
+    ...args: [T] extends [IndexInput]
       ? [options?: STRtreeOptions<T>]
-      : [options: STRtreeOptions<T> & Required<Pick<STRtreeOptions<T>, 'getGeometry'>>]
+      : [
+          options: STRtreeOptions<T> &
+            (
+              | Required<Pick<STRtreeOptions<T>, 'getGeometry'>>
+              | Required<Pick<STRtreeOptions<T>, 'geometryColumn'>>
+            ),
+        ]
   ) {
     option(Array.isArray(items), 'Expected an array of items')
     if (args[0] !== undefined) checkOptions(args[0])
-    const { nodeCapacity = 10, getGeometry } = args[0] ?? {}
+    const { nodeCapacity = 10, getGeometry, geometryColumn } = args[0] ?? {}
     option(
       Number.isSafeInteger(nodeCapacity) && nodeCapacity >= 2,
       'Node capacity must be an integer of at least 2',
     )
     option(getGeometry === undefined || typeof getGeometry === 'function', 'Expected a geometry accessor')
+    option(geometryColumn === undefined || typeof geometryColumn === 'string', 'Expected a geometry column')
+    option(geometryColumn === undefined || !getGeometry, 'Choose a geometry column or an accessor')
     this.#items = Array.from(items)
     const entries: Entry[] = []
     let srid: number | undefined
     this.#items.forEach((item, index) => {
-      const value = inspect(getGeometry ? getGeometry(item, index) : item)
+      let input: unknown = item
+      if (getGeometry) {
+        input = getGeometry(item, index)
+      }
+      if (geometryColumn !== undefined) {
+        option(
+          item != null && Object.hasOwn(item, geometryColumn),
+          'Missing ' + geometryColumn + ' at row ' + index,
+        )
+        input = item[geometryColumn]
+      }
+      const shape = input as IndexInput
+      if (shape === null || (shape?.type === 'Feature' && shape.geometry === null)) {
+        return
+      }
+      const value = inspect(shape)
       if (!value.bounds) return
       srid = mergeSrid(srid, value.srid)
       entries.push({

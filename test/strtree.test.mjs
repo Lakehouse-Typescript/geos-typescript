@@ -228,3 +228,42 @@ test('one inclusive cutoff agrees across direct, prepared and indexed distances'
     }
   }
 })
+
+test('null geometries and typed empties leave source indices intact', () => {
+  const data = [null, g.point([]), g.point(2, 1), null, g.point(1, 1)]
+  const features = data.map((geometry, id) => ({ type: 'Feature', geometry, id, properties: null }))
+  for (const tree of [
+    new g.STRtree(features),
+    new g.STRtree(features, { getGeometry: (feature) => feature.geometry }),
+    new g.STRtree(data),
+  ]) {
+    assert.equal(tree.size, 2)
+    assert.deepEqual(indices(tree.query(g.box(-2, -2, 2, 2))), [2, 4])
+    assert.deepEqual(indices(tree.nearestK(origin, 10)), [4, 2])
+    assert.deepEqual(indices(tree.withinDistance(g.point(1, 1), 0)), [4])
+    assert.deepEqual(indices(tree.query(origin, 'disjoint')), [2, 4])
+  }
+  const index = new g.STRtree(features)
+  assert.equal(index.nearest(origin).item, features[4])
+  assert.equal(new g.STRtree([null, features[0]]).size, 0)
+  for (const invalid of [undefined, { type: 'Feature' }, { type: 'Feature', geometry: undefined }]) {
+    assert.throws(() => new g.STRtree([invalid]), { code: 'INVALID_GEOMETRY' })
+  }
+})
+
+test('a decoded geometry column keeps complete rows and validates the selected field', () => {
+  const rows = [{ site: null }, { site: g.point([]) }, { site: g.point(1, 1), id: 9007199254740995n }]
+  const tree = new g.STRtree(rows, { geometryColumn: 'site' })
+  assert.equal(tree.size, 1)
+  const hit = tree.nearest(origin)
+  assert.equal(hit.index, 2)
+  assert.equal(hit.item, rows[2])
+  assert.equal(hit.item.id, 9007199254740995n)
+  assert.throws(() => new g.STRtree(rows, { geometryColumn: 'missing' }), /missing at row 0/)
+  assert.throws(() => new g.STRtree(rows, { geometryColumn: 'site', getGeometry: (row) => row.site }), {
+    code: 'INVALID_OPTION',
+  })
+  assert.throws(() => new g.STRtree([{ site: 'POINT (1 1)' }], { geometryColumn: 'site' }), {
+    code: 'INVALID_GEOMETRY',
+  })
+})

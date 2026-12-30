@@ -10,6 +10,8 @@ interface Metadata {
   readonly srid?: number
   /** Three ordinates default to XYZ. Use XYM for a measure. */
   readonly layout?: Layout
+  /** GeoArrow and GeoParquet use this name for the coordinate layout. */
+  readonly dimensions?: Layout
 }
 
 interface Coordinates<K extends string, C> extends Metadata {
@@ -107,15 +109,39 @@ function array(value: unknown, path: string): asserts value is readonly unknown[
   if (!Array.isArray(value)) invalid('Expected an array', path)
 }
 
-/** Walk the coordinates once for shape checks, layout inference and the true envelope. */
-function inspectGeometry(g: Geometry, path: string, depth: number): Checked {
-  if (depth > maxDepth) invalid('Collection nesting exceeds ' + maxDepth, path)
-  if (!g || typeof g !== 'object') invalid('Expected a geometry', path)
-  let { layout, srid } = g
-  if (layout !== undefined && !layouts.includes(layout))
+// GeoArrow dimensions apply to the whole value. GEOS also permits mixed-layout collections.
+function declaredAxes(g: Geometry, path: string, inherited?: Layout): Layout | undefined {
+  if (!g || typeof g !== 'object') {
+    invalid('Expected a geometry', path)
+  }
+  const { layout, dimensions, srid } = g
+  if (layout !== undefined && !layouts.includes(layout)) {
     invalid('Unknown coordinate layout', path + '.layout')
-  if (srid !== undefined && (!Number.isSafeInteger(srid) || srid < 0 || srid > 0x7fffffff))
+  }
+  if (dimensions !== undefined && !layouts.includes(dimensions)) {
+    invalid('Unknown coordinate dimensions', path + '.dimensions')
+  }
+  const axes = dimensions ?? inherited
+  if (inherited && inherited !== axes) {
+    invalid('Conflicting collection dimensions', path + '.dimensions')
+  }
+  if (axes && layout && layout !== axes) {
+    invalid('Conflicting coordinate layouts', path + '.layout')
+  }
+  if (srid !== undefined && (!Number.isSafeInteger(srid) || srid < 0 || srid > 0x7fffffff)) {
     invalid('Expected an SRID from 0 to 2147483647', path + '.srid')
+  }
+  return axes
+}
+
+/** Walk the coordinates once for shape checks, layout inference and the true envelope. */
+function inspectGeometry(g: Geometry, path: string, depth: number, inherited?: Layout): Checked {
+  if (depth > maxDepth) {
+    invalid('Collection nesting exceeds ' + maxDepth, path)
+  }
+  const axes = declaredAxes(g, path, inherited)
+  let layout = g.layout ?? axes
+  let srid = g.srid
 
   let minX = Infinity,
     minY = Infinity,
@@ -182,7 +208,7 @@ function inspectGeometry(g: Geometry, path: string, depth: number): Checked {
       array(g.geometries, path + '.geometries')
       let dimensions = 0
       for (let i = 0; i < g.geometries.length; i++) {
-        const member = inspectGeometry(g.geometries[i]!, path + '.geometries[' + i + ']', depth + 1)
+        const member = inspectGeometry(g.geometries[i]!, path + '.geometries[' + i + ']', depth + 1, axes)
         srid = mergeSrid(srid, member.srid)
         children.push(member)
         dimensions |= layouts.indexOf(member.layout)

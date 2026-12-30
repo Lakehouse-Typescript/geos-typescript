@@ -139,3 +139,48 @@ test('a structurally invalid binary geometry reports a WKB error with its coordi
   const invalid = '010200000001000000000000000000f03f0000000000000040'
   assert.throws(() => g.fromWKB(invalid), { code: 'INVALID_WKB', path: '$.coordinates' })
 })
+
+test('GeoArrow and GeoParquet dimensions distinguish measures from elevation', () => {
+  const point = { type: 'Point', coordinates: [3, 4, 15], dimensions: 'XYM' }
+  const line = {
+    type: 'LineString',
+    coordinates: [
+      [0, 0, 5],
+      [3, 4, 15],
+    ],
+    dimensions: 'XYM',
+  }
+  const empty = { type: 'Point', coordinates: [], dimensions: 'XYZM' }
+  const collection = {
+    type: 'GeometryCollection',
+    dimensions: 'XYM',
+    geometries: [
+      { type: 'Point', coordinates: [1, 2, 9] },
+      { type: 'GeometryCollection', geometries: [{ type: 'Point', coordinates: [] }] },
+    ],
+  }
+  for (const [geometry, text] of [
+    [point, 'POINT M (3 4 15)'],
+    [line, 'LINESTRING M (0 0 5, 3 4 15)'],
+    [empty, 'POINT ZM EMPTY'],
+    [collection, 'GEOMETRYCOLLECTION M (POINT M (1 2 9), GEOMETRYCOLLECTION M (POINT M EMPTY))'],
+  ]) {
+    assert.equal(g.toWKT(geometry), text)
+    for (const flavor of ['iso', 'extended']) {
+      const bytes = g.toWKB(geometry, { flavor })
+      assert.deepEqual(bytes, g.toWKB(g.fromWKT(text), { flavor }))
+      assert.equal(g.toWKT(g.fromWKB(bytes)), text)
+    }
+  }
+  assert.equal(g.toWKT({ ...point, layout: 'XYM' }), 'POINT M (3 4 15)')
+  for (const bad of [
+    { ...point, layout: 'XYZ' },
+    { ...point, dimensions: 'XY' },
+    { ...point, dimensions: null },
+    { ...point, dimensions: 'XYY' },
+    { ...collection, geometries: [{ ...point, dimensions: 'XYZ' }] },
+    { ...collection, geometries: [{ type: 'Point', layout: 'XYZ', coordinates: [1, 2, 3] }] },
+  ]) {
+    assert.throws(() => g.toWKB(bad), { code: 'INVALID_GEOMETRY' })
+  }
+})

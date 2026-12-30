@@ -39,7 +39,7 @@ The ESM entry point initializes WebAssembly once during import. Operations are s
 
 Pass GeoJSON geometries or Features with a geometry. The seven supported types are Point, LineString, Polygon, their three multi types, and GeometryCollection. A polygon lists its outer ring first and holes next. Close each ring by repeating its first XY pair. Use an empty coordinate array for a typed empty geometry and an empty member list for an empty collection.
 
-Operations use a Cartesian XY plane. A projected coordinate system in metres gives distances in metres and areas in square metres. Constructive operations return new XY geometries. The codecs support XY, XYZ, XYM and XYZM. Three ordinates default to XYZ, and `layout: 'XYM'` marks a measure. Optional `srid` metadata propagates through operations. Use matching coordinate systems, since different positive SRIDs raise `SRID_MISMATCH`.
+Operations use a Cartesian XY plane. A projected coordinate system in metres gives distances in metres and areas in square metres. Constructive operations return new XY geometries. The codecs support XY, XYZ, XYM and XYZM. Three ordinates default to XYZ, and `layout: 'XYM'` marks a measure. GeoArrow and GeoParquet geometries can use `dimensions: 'XYM'` directly. A collection's `dimensions` applies to each member. When both fields are present, use matching values. Optional `srid` metadata propagates through operations. Use matching coordinate systems, since different positive SRIDs raise `SRID_MISMATCH`.
 
 ```ts
 import { fromWKT, fromWKB, toWKB, toWKT } from 'geos-typescript/io'
@@ -90,7 +90,7 @@ const repaired = makeValid(bow) // MultiPolygon
 
 ## Spatial index
 
-`new STRtree(items, { getGeometry, nodeCapacity })` snapshots geometry at construction, keeps each original item and index, and skips empty geometries. Geometry and Feature arrays work directly. For other records supply `getGeometry: row => row.shape`. The default node capacity is 10.
+`new STRtree(items, { getGeometry, nodeCapacity })` snapshots geometry at construction, keeps each original item and index, and skips null and empty geometries. Geometry arrays and GeoParquet Features with nullable geometry work directly. The tree's `size` counts indexed shapes, and hit indices retain the original row positions. Pass this tree to `joinStream` from `gis-typescript` to match a stream of features. For decoded GeoArrow or GeoParquet rows, select the geometry column with `new STRtree(rows, { geometryColumn: 'site' })`. For a computed geometry, supply `getGeometry: row => row.shape`. The default node capacity is 10.
 
 | Method                             | Result                                                                         |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
