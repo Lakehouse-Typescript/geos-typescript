@@ -1,6 +1,8 @@
-# geos-typescript
+# GEOS TypeScript
 
 Intersect parcels, dissolve boundaries, repair polygons and find nearby features in Node.js and browsers. The package combines a TypeScript geometry model, WKT and WKB codecs, and a packed STRtree with [GEOS](https://libgeos.org/) through [geos-wasm](https://github.com/chrispahm/geos-wasm).
+
+Node.js 22+ · [Quick start](#quick-start) · [Next step](#check-the-measurement-units) · [Geometry and units](#geometry-and-units) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
 
@@ -99,6 +101,10 @@ const repaired = makeValid(bow) // MultiPolygon
 | `withinDistance(shape, limit)`     | All hits through the inclusive limit, in distance order                        |
 
 For repeated tests against one region, `prepare(region)` builds a GEOS snapshot. Call `matches(other, predicate)`, `contains`, `containsProperly`, `covers`, `intersects`, `distance`, `distanceWithin` or `nearestPoints`. Use `dispose()` in a `finally` block or a TypeScript `using` declaration to release it.
+
+## Check the measurement units
+
+Keep both parcels and the corridor in the same projected coordinate system before comparing areas. For points supplied as longitude and latitude, see [GIS TypeScript](https://github.com/Lakehouse-Typescript/gis-typescript) for coordinate conversion and distance calculations.
 
 ## Local verification
 
