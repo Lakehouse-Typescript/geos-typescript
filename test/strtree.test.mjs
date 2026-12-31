@@ -69,6 +69,51 @@ test('stable duplicate and equal-distance results across multiple tree levels', 
   }
 })
 
+test('zero-distance ties use source order across branches and skip false envelope hits', () => {
+  const left = g.box(-8, -8, 0, 0)
+  const right = g.box(0, 0, 8, 8)
+  // Packing separates the boxes by center. The ring surrounds the query but has a hole.
+  const items = [
+    ring,
+    null,
+    right,
+    origin,
+    left,
+    g.point([]),
+    ...Array(32).fill(left),
+    ...Array(32).fill(right),
+  ]
+  for (const nodeCapacity of [2, 3, 10]) {
+    const tree = new g.STRtree(items, { nodeCapacity })
+    for (const query of [origin, g.box(-1, -1, 1, 1)]) {
+      assert.equal(tree.nearest(query, 0).index, 2)
+      assert.deepEqual(indices(tree.nearestK(query, 5, 0)), [2, 3, 4, 6, 7])
+      assert.deepEqual(
+        indices(tree.withinDistance(query, 0)),
+        items.flatMap((item, index) => (item && g.distance(query, item) === 0 ? [index] : [])),
+      )
+    }
+  }
+})
+
+test('coincident points and multipoints keep their own distance semantics near underflow', () => {
+  const xy = [1e-180, 1e-180]
+  const p = g.point(xy)
+  const multi = g.multiPoint([xy])
+  const items = [...Array(8).fill(p), multi, p]
+  const tree = new g.STRtree(items, { nodeCapacity: 2 })
+  // GEOS can round the MultiPoint distance to zero even when pointDistance is positive.
+  const expected = items
+    .map((item, index) => ({ index, item, distance: g.distance(origin, item) }))
+    .sort((a, b) => a.distance - b.distance || a.index - b.index)
+  const radius = g.distance(origin, multi)
+  assert.deepEqual(
+    tree.withinDistance(origin, radius),
+    expected.filter((hit) => hit.distance <= radius),
+  )
+  assert.deepEqual(tree.nearestK(origin, 3), expected.slice(0, 3))
+})
+
 test('empty inputs, mismatched reference systems and invalid queries are explicit', () => {
   const tree = new g.STRtree([g.point([]), g.lineString([])])
   assert.equal(tree.size, 0)

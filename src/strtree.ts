@@ -33,22 +33,34 @@ interface Entry {
 }
 interface Branch {
   bounds: BBox
+  /** Smallest source index among all descendants. */
+  index: number
+  coincidentPoints: boolean
   children: Node[]
 }
 type Node = Branch | Entry
+
+function representsPoint(node: Node): boolean {
+  return 'children' in node ? node.coincidentPoints : node.bytes === null
+}
 
 function branch(children: Node[]): Branch {
   let x0 = Infinity,
     y0 = Infinity,
     x1 = -Infinity,
-    y1 = -Infinity
-  for (const { bounds: b } of children) {
+    y1 = -Infinity,
+    index = Infinity
+  for (const child of children) {
+    const b = child.bounds
+    index = Math.min(index, child.index)
     x0 = Math.min(x0, b[0])
     y0 = Math.min(y0, b[1])
     x1 = Math.max(x1, b[2])
     y1 = Math.max(y1, b[3])
   }
-  return { children, bounds: [x0, y0, x1, y1] }
+  // A collapsed envelope can also contain non-points that require GEOS distance.
+  const coincidentPoints = x0 === x1 && y0 === y1 && children.every(representsPoint)
+  return { children, bounds: [x0, y0, x1, y1], index, coincidentPoints }
 }
 
 function center(axis: 0 | 1) {
@@ -83,13 +95,15 @@ function read(scope: Scope, entry: Entry) {
     : scope.geometry(geos.GEOSGeom_createPointFromXY_r(ctx, entry.bounds[0], entry.bounds[1]))
 }
 
-type Candidate =
-  { node: Node; distance: number; exact: false } | { node: Entry; distance: number; exact: true }
+interface Candidate {
+  node: Node
+  distance: number
+  exact: boolean
+}
 
 function before(a: Candidate, b: Candidate): boolean {
-  if (a.distance !== b.distance) return a.distance < b.distance
-  // Expand every tied lower bound before emitting exact neighbors in input order.
-  return b.exact && (!a.exact || a.node.index < b.node.index)
+  // A branch can only improve a tied result if it contains an earlier row.
+  return a.distance === b.distance ? a.node.index < b.node.index : a.distance < b.distance
 }
 
 class Queue {
@@ -242,30 +256,32 @@ export class STRtree<T = GeometryInput> {
     return run('nearest', (scope) => {
       const queue = new Queue()
       const results: Neighbor<T>[] = []
+      const pointQuery = value.geometry.type === 'Point'
       let target: Target | undefined
       function enqueue(node: Node) {
-        const distance = lowerBound(bounds!, node.bounds)
-        if (distance <= limit) queue.push({ node, distance, exact: false })
+        const exact = pointQuery && representsPoint(node)
+        const distance = exact ? pointDistance(bounds!, node.bounds) : lowerBound(bounds!, node.bounds)
+        if (distance <= limit) {
+          queue.push({ node, distance, exact })
+        }
       }
       enqueue(root)
       while (queue.heap.length && results.length < k) {
-        const next = queue.pop()
-        if (next.exact) {
-          results.push({ ...this.#hit(next.node.index), distance: next.distance })
-          continue
-        }
-        const node = next.node
+        const { node, distance, exact } = queue.pop()
         if ('children' in node) {
-          for (const child of node.children) enqueue(child)
-          continue
+          for (const child of node.children) {
+            enqueue(child)
+          }
+        } else if (exact) {
+          results.push({ ...this.#hit(node.index), distance })
+        } else {
+          const measured = run('nearest', (candidate) =>
+            (target ??= new Target(scope, value)).distance(candidate, read(candidate, node)),
+          )
+          if (measured <= limit) {
+            queue.push({ node, distance: measured, exact: true })
+          }
         }
-        const distance =
-          !node.bytes && value.geometry.type === 'Point'
-            ? pointDistance(bounds, node.bounds)
-            : run('nearest', (candidate) =>
-                (target ??= new Target(scope, value)).distance(candidate, read(candidate, node)),
-              )
-        if (distance <= limit) queue.push({ node, distance, exact: true })
       }
       return results
     })

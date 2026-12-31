@@ -26,6 +26,21 @@ time('1,000 nearest neighbor queries', () => {
     assert.equal(tree.nearest(point(x + 0.1, y - 0.1)).index, x + y * 1000)
   }
 })
+const duplicates = new STRtree(Array(100000).fill(point(3, 4)))
+const origin = point(0, 0)
+time('100 nearest queries on 100,000 coincident points', () => {
+  for (let i = 0; i < 100; i++) {
+    assert.equal(duplicates.nearest(origin, 5).index, 0)
+  }
+})
+const overlapping = new STRtree(
+  Array.from({ length: 10000 }, (_, i) => box(-1 - (i % 15), -2, 4, 5 + (i % 13))),
+)
+time('100 nearestK queries (k=5) on 10,000 overlapping polygons', () => {
+  for (let i = 0; i < 100; i++) {
+    assert.equal(overlapping.nearestK(origin, 5)[4].index, 4)
+  }
+})
 const a = box(0, 0, 10, 10),
   b = box(5, 5, 15, 15)
 time('1,000 intersections and area measurements', () => {
