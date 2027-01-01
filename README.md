@@ -2,7 +2,7 @@
 
 Intersect parcels, dissolve boundaries, repair polygons and find nearby features in Node.js and browsers. The package combines a TypeScript geometry model, WKT and WKB codecs, and a packed STRtree with [GEOS](https://libgeos.org/) through [geos-wasm](https://github.com/chrispahm/geos-wasm).
 
-Node.js 22+ · [Quick start](#quick-start) · [Install from source](#install-from-source) · [Next step](#check-the-measurement-units) · [Geometry and units](#geometry-and-units) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
+Node.js 22+ · [Quick start](#quick-start) · [Install from source](#install-from-source) · [Check the measurement units](#check-the-measurement-units) · [Geometry and units](#geometry-and-units) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
 
@@ -104,11 +104,13 @@ For repeated tests against one region, `prepare(region)` builds a GEOS snapshot.
 
 ## Check the measurement units
 
+Use the [parcel example](#quick-start) to check your units. With coordinates in metres, the two intersections cover 16 m² and 12 m². Their union covers 28 m².
+
 Keep both parcels and the corridor in the same projected coordinate system before comparing areas. For points supplied as longitude and latitude, see [GIS TypeScript](https://github.com/Lakehouse-Typescript/gis-typescript) for coordinate conversion and distance calculations.
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command imports `STRtree` from the archive and prints its name.
+Run these commands from the repository root to test the package in a temporary project. The final command prints `STRtree`, confirming that the installed package exports it.
 
 ```sh
 npm install
