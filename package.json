@@ -2,6 +2,14 @@
   "name": "geos-typescript",
   "version": "0.1.0",
   "description": "Planar geometry for TypeScript with GEOS overlays, validation, buffers, distance, and a packed STRtree.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/geos-typescript.git"
+  },
+  "homepage": "https://github.com/Lakehouse-Typescript/geos-typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/geos-typescript/issues"
+  },
   "type": "module",
   "license": "Apache-2.0",
   "engines": {

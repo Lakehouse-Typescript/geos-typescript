@@ -2,7 +2,7 @@
 
 Intersect parcels, dissolve boundaries, repair polygons and find nearby features in Node.js and browsers. The package combines a TypeScript geometry model, WKT and WKB codecs, and a packed STRtree with [GEOS](https://libgeos.org/) through [geos-wasm](https://github.com/chrispahm/geos-wasm).
 
-Node.js 22+ · [Quick start](#quick-start) · [Next step](#check-the-measurement-units) · [Geometry and units](#geometry-and-units) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
+Node.js 22+ · [Quick start](#quick-start) · [Install from source](#install-from-source) · [Next step](#check-the-measurement-units) · [Geometry and units](#geometry-and-units) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notice](NOTICE)
 
 ## Quick start
 
@@ -31,7 +31,7 @@ const tree = new STRtree([a, b])
 tree.nearest(point(17, 3)) // { index: 1, item: b, distance: 1 }
 ```
 
-To use this checkout from a second project, run `npm pack` here and install the resulting archive with `npm install /path/to/geos-typescript-0.1.0.tgz`. The [typed example](examples/typed.ts) uses application records and a prepared geometry.
+[Install from source](#install-from-source) to use this checkout in another project. The [typed example](examples/typed.ts) uses application records and a prepared geometry.
 
 The ESM entry point initializes WebAssembly once during import. Operations are synchronous after import. Use a bundler with top-level await support or a browser import map that resolves `geos-wasm` to its ESM entry. The separate `geos-typescript/io` entry loads just the TypeScript geometry model and codecs.
 
@@ -105,6 +105,18 @@ For repeated tests against one region, `prepare(region)` builds a GEOS snapshot.
 ## Check the measurement units
 
 Keep both parcels and the corridor in the same projected coordinate system before comparing areas. For points supplied as longitude and latitude, see [GIS TypeScript](https://github.com/Lakehouse-Typescript/gis-typescript) for coordinate conversion and distance calculations.
+
+## Install from source
+
+From the repository root, install this checkout in a temporary project. The last command imports `STRtree` from the archive and prints its name.
+
+```sh
+npm install
+app=$(mktemp -d)
+npm pack --silent --pack-destination "$app"
+npm --prefix "$app" install "$app"/*.tgz
+(cd "$app" && node --input-type=module -e "import { STRtree } from 'geos-typescript'; console.log(STRtree.name)")
+```
 
 ## Local verification
 

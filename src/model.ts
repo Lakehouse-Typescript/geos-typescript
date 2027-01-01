@@ -3,8 +3,8 @@ export type Position = readonly number[]
 export type XY = readonly [number, number]
 export type BBox = readonly [minX: number, minY: number, maxX: number, maxY: number]
 export type Layout = 'XY' | 'XYZ' | 'XYM' | 'XYZM'
-type Line = readonly Position[]
-type Rings = readonly Line[]
+export type Line = readonly Position[]
+export type Rings = readonly Line[]
 
 interface Metadata {
   readonly srid?: number

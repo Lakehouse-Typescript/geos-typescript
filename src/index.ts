@@ -31,3 +31,4 @@ export {
   type Predicate,
 } from './predicates.js'
 export * from './strtree.js'
+export type { Line, Rings } from './model.js'
