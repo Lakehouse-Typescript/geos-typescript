@@ -1,8 +1,68 @@
-export * from './io.js'
+export {
+  assertGeometry,
+  bounds,
+  box,
+  fromWKB,
+  fromWKT,
+  geometryCollection,
+  GeometryError,
+  isEmpty,
+  lineString,
+  multiLineString,
+  multiPoint,
+  multiPolygon,
+  point,
+  polygon,
+  toHex,
+  toWKB,
+  toWKT,
+  type BBox,
+  type ErrorCode,
+  type Geometry,
+  type GeometryCollection,
+  type GeometryInput,
+  type Layout,
+  type LineString,
+  type MultiLineString,
+  type MultiPoint,
+  type MultiPolygon,
+  type Point,
+  type Polygon,
+  type Position,
+  type WKBOptions,
+  type WKTOptions,
+  type XY,
+} from './io.js'
 export { geosVersion } from './runtime.js'
-export * from './validation.js'
-export * from './overlay.js'
-export * from './buffer.js'
+export {
+  isSimple,
+  isValid,
+  isValidReason,
+  makeValid,
+  validate,
+  type MakeValidOptions,
+  type ValidationOptions,
+  type ValidationResult,
+} from './validation.js'
+export {
+  boundary,
+  centroid,
+  convexHull,
+  densify,
+  difference,
+  envelope,
+  intersection,
+  minimumClearanceLine,
+  normalize,
+  pointOnSurface,
+  setPrecision,
+  simplify,
+  symmetricDifference,
+  unaryUnion,
+  union,
+  type OverlayOptions,
+} from './overlay.js'
+export { buffer, type BufferOptions } from './buffer.js'
 export {
   area,
   distance,
@@ -30,5 +90,11 @@ export {
   within,
   type Predicate,
 } from './predicates.js'
-export * from './strtree.js'
+export {
+  STRtree,
+  type Hit,
+  type IndexInput,
+  type Neighbor,
+  type STRtreeOptions,
+} from './strtree.js'
 export type { Line, Rings } from './model.js'

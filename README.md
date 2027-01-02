@@ -1,4 +1,4 @@
-# GEOS TypeScript
+# GEOS TypeScript - Validate polygons and compute spatial intersections
 
 Intersect parcels, dissolve boundaries, repair polygons and find nearby features in Node.js and browsers. The package combines a TypeScript geometry model, WKT and WKB codecs, and a packed STRtree with [GEOS](https://libgeos.org/) through [geos-wasm](https://github.com/chrispahm/geos-wasm).
 
