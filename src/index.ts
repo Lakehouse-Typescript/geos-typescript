@@ -98,3 +98,4 @@ export {
   type STRtreeOptions,
 } from './strtree.js'
 export type { Line, Rings } from './model.js'
+export { isGeometryError } from './model.js'

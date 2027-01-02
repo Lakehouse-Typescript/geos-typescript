@@ -307,3 +307,12 @@ export function box(minX: number, minY: number, maxX: number, maxY: number): Pol
     ],
   ])
 }
+
+export function isGeometryError<Value extends GeometryError['code']>(
+  error: unknown, code: Value, ...others: Value[]
+): error is GeometryError & { readonly code: Value }
+export function isGeometryError(error: unknown, ...codes: GeometryError['code'][]): error is GeometryError
+export function isGeometryError(error: unknown, ...codes: GeometryError['code'][]): error is GeometryError {
+  return error instanceof GeometryError &&
+    (codes.length === 0 || codes.includes(error.code))
+}
